@@ -1,5 +1,6 @@
 // All repositories: overview, bulk operations, branch cleanup, commit search.
 import { h, mount, icon, btn, act, modal, form, confirmDanger, banner, ago, plural, debounce } from '../dom.js';
+import { branchSelect } from '../branchpick.js';
 import { rpc } from '../api.js';
 import { store, subscribe } from '../store.js';
 import { navigate } from '../router.js';
@@ -115,6 +116,7 @@ function bulk(page) {
   let op = 'fetch';
   const args = { branch: '', fromDefault: true, checkout: true, force: false, pull: true, message: '' };
   let ops = null; // the list of operations, asked for once: before, every tick of a checkbox waited for the server
+  let everyBranch = null; // every branch name in the repositories, for switching to or deleting one: picked, not typed
   async function draw() {
     if (!ops) {
       mount(page, h('div', { class: 'skeleton' }, 'Loading…'));
@@ -123,7 +125,12 @@ function bulk(page) {
     const repos = [...store.repos].sort((a, b) => a.label.localeCompare(b.label));
     const needsBranch = ['switch', 'createBranch', 'deleteBranch'].includes(op);
     const argEls = [];
-    if (needsBranch) argEls.push(h('label', { class: 'field' }, h('span', null, 'Branch name'), h('input', { type: 'text', value: args.branch, placeholder: 'feature/x', oninput: (e) => { args.branch = e.target.value.trim(); } })));
+    if (op === 'createBranch') argEls.push(h('label', { class: 'field' }, h('span', null, 'New branch name'), h('input', { type: 'text', value: args.branch, placeholder: 'feature/x', oninput: (e) => { args.branch = e.target.value.trim(); } })));
+    else if (needsBranch) {
+      if (!everyBranch) { everyBranch = []; rpc('feature.branches', { all: true }).then((list) => { everyBranch = list; draw(); }).catch(() => {}); }
+      argEls.push(h('label', { class: 'field' }, h('span', null, 'Branch'), branchSelect(everyBranch.map((b) => ({ value: b.name, label: `${b.name}  (${plural(b.count, 'repository')})` })),
+        { value: args.branch, empty: everyBranch.length ? 'Choose a branch…' : 'Loading branches…', style: { width: '100%' }, onchange: (v) => { args.branch = v; } })));
+    }
     if (op === 'createBranch') argEls.push(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: args.fromDefault, onchange: (e) => { args.fromDefault = e.target.checked; } }), 'Start from the latest default branch'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: args.checkout, onchange: (e) => { args.checkout = e.target.checked; } }), 'Switch to it'));
     if (op === 'deleteBranch') argEls.push(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: args.force, onchange: (e) => { args.force = e.target.checked; } }), 'Also delete branches that are not merged (their commits leave all branches)'));
     if (op === 'returnDefault') argEls.push(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: args.pull, onchange: (e) => { args.pull = e.target.checked; } }), 'Fast-forward pull after switching'));
@@ -135,7 +142,7 @@ function bulk(page) {
           h('div', { class: 'panel-body col' },
             h('select', { onchange: (e) => { op = e.target.value; draw(); } }, Object.entries(ops).map(([k, l]) => h('option', { value: k, selected: k === op }, l))),
             argEls,
-            btn(`Preview on ${sel.size} selected`, () => { if (needsBranch && !args.branch) { banner({ level: 'warn', title: 'Enter a branch name', timeout: 3000 }); return; } runBulk(op, [...sel], args, ops[op]).then(() => draw()); }, { cls: 'primary', disabled: !sel.size }))),
+            btn(`Preview on ${sel.size} selected`, () => { if (needsBranch && !args.branch) { banner({ level: 'warn', title: op === 'createBranch' ? 'Enter a name for the new branch' : 'Choose a branch', timeout: 3000 }); return; } runBulk(op, [...sel], args, ops[op]).then(() => draw()); }, { cls: 'primary', disabled: !sel.size }))),
         h('div', { class: 'grow' },
           h('div', { class: 'row', style: { marginBottom: '8px' } }, h('strong', null, `Repositories (${sel.size} of ${repos.length} selected)`), h('span', { class: 'spacer' }), h('span', { class: 'muted' }, 'Select'),
             h('a', { onclick: () => { repos.forEach((r) => sel.add(r.id)); draw(); } }, 'all'), h('a', { onclick: () => { sel.clear(); draw(); } }, 'none'),

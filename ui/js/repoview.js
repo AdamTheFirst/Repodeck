@@ -216,6 +216,12 @@ export async function createBranchDialog(r, { from } = {}) {
   const opts = [{ value: '', label: `Current HEAD${s.branch ? ` (${s.branch})` : ''}` }];
   if (s.defaultRemoteRef) opts.push({ value: s.defaultRemoteRef, label: `${s.defaultRemoteRef} (latest default branch)` });
   if (from && from !== 'HEAD') opts.unshift({ value: from, label: from });
+  // Any other branch, local or remote, can be the start too: picked from the list, never typed.
+  const refs = await rpc('repo.refs', { id: r.id }, { quiet: true }).catch(() => null);
+  if (refs) {
+    const taken = new Set(opts.map((o) => o.value));
+    for (const b of [...refs.local, ...refs.remote]) if (!taken.has(b.name)) { taken.add(b.name); opts.push({ value: b.name, label: b.name }); }
+  }
   const v = await form({
     title: 'Create branch',
     fields: [

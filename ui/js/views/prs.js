@@ -1,5 +1,6 @@
 // Pull requests: list, detail (conversation, files with inline review, commits, checks), create, merge.
 import { h, mount, icon, btn, iconBtn, act, menuAt, menuBelow, confirmDanger, form, modal, banner, plural, ago, fmtDate, markdown, statusBadge, showError, debounce, copyText, checksBadge } from '../dom.js';
+import { branchSelect, remoteBranchNames } from '../branchpick.js';
 import { rpc } from '../api.js';
 import { prefs, store } from '../store.js';
 import { navigate } from '../router.js';
@@ -41,12 +42,14 @@ function list(view, r) {
   const searchIn = h('input', { type: 'search', placeholder: 'Search pull requests', style: { flex: '4 1 130px', minWidth: '130px', maxWidth: '220px' } }); // the boxes give way so the buttons stay on the row
   const labelIn = h('input', { type: 'search', placeholder: 'Label', style: { flex: '1 1 70px', minWidth: '70px', maxWidth: '100px' } });
   const authorIn = h('input', { type: 'search', placeholder: 'Author', style: { flex: '1 1 70px', minWidth: '70px', maxWidth: '100px' } });
-  const baseIn = h('input', { type: 'search', placeholder: 'Base branch', style: { flex: '1 1 100px', minWidth: '100px', maxWidth: '110px' } });
-  const reload = debounce(() => { search = searchIn.value.trim(); label = labelIn.value.trim(); author = authorIn.value.trim(); base = baseIn.value.trim(); load(); }, 400);
-  [searchIn, labelIn, authorIn, baseIn].forEach((i) => i.addEventListener('input', reload));
+  let bases = []; // the branches on GitHub: the base is picked from a list, not typed
+  const baseSel = () => branchSelect(bases, { value: base, empty: 'Any base', title: 'Only pull requests into this branch', style: { flex: '1 1 100px', minWidth: '100px', maxWidth: '140px' }, onchange: (v) => { base = v; load(); } });
+  const reload = debounce(() => { search = searchIn.value.trim(); label = labelIn.value.trim(); author = authorIn.value.trim(); load(); }, 400);
+  [searchIn, labelIn, authorIn].forEach((i) => i.addEventListener('input', reload));
+  rpc('repo.refs', { id: r.id }, { quiet: true }).then((refs) => { bases = remoteBranchNames(refs, r); renderBar(); }).catch(() => {});
   function renderBar() {
     mount(bar, h('div', { class: 'pill-tabs' }, FILTERS.map(([k, l]) => h('button', { class: filter === k ? 'active' : '', onclick: () => { filter = k; prefs.set('prFilter', k); renderBar(); load(); } }, l))),
-      searchIn, labelIn, authorIn, baseIn, h('span', { class: 'spacer' }),
+      searchIn, labelIn, authorIn, baseSel(), h('span', { class: 'spacer' }),
       iconBtn('refresh', 'Refresh', () => load(), 'small'),
       btn('New pull request', () => navigate(`#/repo/${r.id}/prs/new`), { cls: 'primary small', iconName: 'plus' }));
   }
@@ -467,10 +470,13 @@ function detail(view, r, number) {
     if (res && res.note) banner({ level: 'info', title: 'Pull request from a fork', body: res.note, timeout: 10000 });
   }
   async function editPr() {
+    // The base is picked from the branches on GitHub; the pull request's own branch cannot be its base.
+    const refs = await rpc('repo.refs', { id: r.id }).catch(() => null);
+    const bases = [...new Set([pr.baseRefName, ...(refs ? remoteBranchNames(refs, r) : [])])].filter((b) => b && (pr.isCrossRepository || b !== pr.headRefName));
     const v = await form({ title: `Edit #${number}`, wide: true, fields: [
       { name: 'title', label: 'Title', value: pr.title, required: true },
       { name: 'body', label: 'Description (Markdown)', type: 'textarea', rows: 12, value: pr.body },
-      { name: 'base', label: 'Base branch', value: pr.baseRefName, required: true },
+      { name: 'base', label: 'Base branch', type: 'select', options: bases, value: pr.baseRefName, required: true },
     ], submit: 'Save' });
     if (!v) return;
     await act(() => rpc('pr.edit', { id: r.id, number, title: v.title, body: v.body, base: v.base !== pr.baseRefName ? v.base : undefined }), { ok: 'Pull request updated' });

@@ -2,6 +2,10 @@
 
 All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Wherever a branch that already exists is asked for, it is picked from a list instead of typed: the branch filter and Run workflow on the Actions tab, the base filter on Pull requests and the base when editing a pull request, Feature branches, Switch branch and Delete branch in Bulk operations, the base branch in Settings, and Create branch → Start from (which now lists every branch). Boxes stay only where a new branch is being named
+
 ## 1.3.1
 
 - "Working…" no longer stays on with many repositories. Coming back to the window re-read every repository and waited for it, which takes many seconds with dozens of them; now it re-reads the open repository at once and all of them at most every two minutes. What the app does by itself in the background (following changes, tab counts, the repository list from GitHub) is not shown as waiting any more, and routine status reads that overlap share one round instead of queueing a second one (that queueing came in with 1.3.0)

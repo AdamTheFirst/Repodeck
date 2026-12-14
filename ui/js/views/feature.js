@@ -5,6 +5,7 @@ import { rpc } from '../api.js';
 import { store, prefs } from '../store.js';
 import { navigate } from '../router.js';
 import { runBulk } from './multi.js';
+import { branchSelect } from '../branchpick.js';
 
 export function render(main, parts) {
   let branch = parts[0] ? decodeURIComponent(parts[0]) : prefs.get('featureBranch', '');
@@ -12,30 +13,33 @@ export function render(main, parts) {
   const sel = new Set();
   const page = h('div', { class: 'page' });
   mount(main, page);
-  const input = h('input', { type: 'text', placeholder: 'Branch name, e.g. feature/new-routing', value: branch, style: { width: '360px' }, list: 'feature-branches', spellcheck: 'false' });
-  const datalist = h('datalist', { id: 'feature-branches' });
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') find(); });
+  // The branch is picked from every branch in every repository (local, or on the remote), not typed.
+  let everyBranch = [];
+  const picker = h('span');
+  const drawPicker = () => mount(picker, branchSelect(everyBranch.map((b) => ({ value: b.name, label: `${b.name}  (${plural(b.count, 'repository')})` })),
+    { value: branch, empty: everyBranch.length ? 'Choose a branch…' : 'Loading branches…', title: 'Branch', style: { width: '360px', maxWidth: '100%' }, onchange: (v) => { if (v) find(v); } }));
+  drawPicker();
+  rpc('feature.branches', { all: true }).then((list) => { everyBranch = list; drawPicker(); }).catch(() => {});
   const table = h('div');
 
   let suggestions = [];
   if (!branch) mount(table, h('div', { class: 'skeleton' }, 'Looking for branches…'));
   rpc('feature.branches').then((list) => {
     suggestions = list;
-    mount(datalist, list.map((b) => h('option', { value: b.name }, plural(b.count, 'repository'))));
     if (!branch) landing();
   }).catch((e) => { if (!branch) mount(table, h('div', { class: 'errbox' }, e.message)); });
   function landing() {
     const multi = suggestions.filter((b) => b.count > 1);
     const rest = suggestions.filter((b) => b.count === 1).slice(0, 30);
-    const chip = (b) => h('button', { class: 'chip-btn', onclick: () => { input.value = b.name; find(); } }, icon('branch', 'sm'), h('span', { class: 'mono' }, b.name), h('span', { class: 'badge' }, b.count));
+    const chip = (b) => h('button', { class: 'chip-btn', onclick: () => find(b.name) }, icon('branch', 'sm'), h('span', { class: 'mono' }, b.name), h('span', { class: 'badge' }, b.count));
     mount(table,
       multi.length ? [h('div', { class: 'section-title' }, h('h3', null, 'Branches in several repositories')), h('div', { class: 'chips' }, multi.map(chip))] : null,
       rest.length ? [h('div', { class: 'section-title' }, h('h3', null, 'Other local branches')), h('div', { class: 'chips' }, rest.map(chip))] : null,
       !suggestions.length ? h('div', { class: 'empty' }, h('h3', null, 'No feature branches'), h('div', null, 'Every repository only has its default branch.')) : null);
   }
 
-  async function find() {
-    branch = input.value.trim();
+  async function find(name) {
+    if (name) { branch = name; drawPicker(); }
     if (!branch) return;
     prefs.set('featureBranch', branch);
     mount(table, h('div', { class: 'skeleton' }, `Looking for "${branch}" in ${store.repos.length} repositories…`));
@@ -143,8 +147,8 @@ export function render(main, parts) {
 
   mount(page,
     h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Feature branches'), h('div', { class: 'muted' }, 'One branch across many repositories: see where it exists and act on all of them at once.'))),
-    h('div', { class: 'row', style: { marginBottom: '8px' } }, input, datalist, btn('Find', () => find(), { cls: 'primary', iconName: 'search' }),
-      h('span', { class: 'faint', style: { fontSize: '12px' } }, 'Suggestions show branch names that exist in several repositories.')),
+    h('div', { class: 'row', style: { marginBottom: '8px' } }, picker,
+      h('span', { class: 'faint', style: { fontSize: '12px' } }, 'Every branch in your repositories, local or on the remote; the most widespread first.')),
     table);
   if (branch) find();
   void confirmDanger; void icon;

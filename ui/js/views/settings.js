@@ -4,6 +4,7 @@ import { rpc } from '../api.js';
 import { store, emit } from '../store.js';
 import { navigate } from '../router.js';
 import { THEMES } from '../themes.js';
+import { branchSelect } from '../branchpick.js';
 
 const GROUPS = [
   ['Workspace', [['accounts', 'Accounts & folders', 'user'], ['ssh', 'SSH connections', 'key'], ['gitconfig', 'Git configuration', 'commit']]],
@@ -403,8 +404,13 @@ async function gitconfig(el) {
 // ======================================================================
 function behaviour(el) {
   const perRepo = Object.entries(store.config.prBaseByRepo || {}).sort(([a], [b]) => a.localeCompare(b));
-  const baseIn = h('input', { type: 'text', class: 'txt', value: store.config.prBase || '', spellcheck: 'false', placeholder: 'default branch', 'aria-label': 'Base branch for pull requests',
-    onchange: async (e) => { const el2 = e.target; el2.value = el2.value.trim(); if (!(await save({ prBase: el2.value }))) el2.value = store.config.prBase || ''; } });
+  // Picked from the branch names your repositories have (most widespread first), not typed.
+  const baseIn = h('span');
+  const drawBase = (list) => mount(baseIn, branchSelect(list.map((b) => ({ value: b.name, label: `${b.name}  (${plural(b.count, 'repository')})` })),
+    { value: store.config.prBase || '', empty: 'Default branch of each repository', title: 'Base branch for pull requests', cls: 'sel',
+      onchange: async (v) => { if (!(await save({ prBase: v }))) drawBase(list); } }));
+  drawBase([]);
+  rpc('feature.branches', { all: true }).then(drawBase).catch(() => {});
   const forget = async (repoKey) => {
     const next = { ...(store.config.prBaseByRepo || {}) };
     delete next[repoKey];
@@ -418,7 +424,7 @@ function behaviour(el) {
       number('bulkConcurrency', 'Repositories handled at once', 'For bulk operations such as Fetch all', 1)),
     sub('Pull requests', 'Which branch a new pull request opens into. You can still pick another one each time.'),
     card(
-      row('Base branch', 'Used in every repository that has a branch with this name, for example develop. Repositories without it, and all of them when this is empty, use their default branch.', baseIn),
+      row('Base branch', 'Used in every repository that has a branch with this name, for example develop. Repositories without it, and all of them when it is set to the default branch, use their default branch.', baseIn),
       perRepo.map(([repoKey, branch]) => row(repoKey, ['Pull requests in this repository open into ', h('code', null, branch)], btn('Remove', () => forget(repoKey), { cls: 'small' }))),
       h('div', { class: 'card-note' }, 'To set a branch for one repository, pick it on the New pull request page and choose “Always use … for this repository”.')),
     sub('GitHub Copilot', 'Copilot can write commit messages and pull request text. It needs the GitHub Copilot CLI on this computer and a Copilot plan on the account.'),

@@ -889,14 +889,23 @@ const H = {
     }
     return found;
   },
-  'feature.branches': async () => {
-    // branch names that exist in more than one repo, most widespread first
+  'feature.branches': async (p = {}) => {
+    // Branch names and how many repositories have each, most widespread first. By default the local
+    // feature branches (no main, master...), at most 100. With all: every local branch and every branch
+    // on each repository's own remote, for the branch pickers that replace typing a name.
     const counts = new Map();
     await queue.pool([...state.repos.values()], 8, async (r) => {
-      const o = (await git.git(r, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { quiet: true })).stdout;
-      for (const b of o.split('\n').filter(Boolean)) counts.set(b, (counts.get(b) || 0) + 1);
+      const rem = (state.slugs.get(r.id) || {}).remote || 'origin';
+      const o = (await git.git(r, ['for-each-ref', '--format=%(refname)', 'refs/heads', ...(p.all ? [`refs/remotes/${rem}`] : [])], { quiet: true })).stdout;
+      const names = new Set();
+      for (const ref of o.split('\n').filter(Boolean)) {
+        const n = ref.startsWith('refs/heads/') ? ref.slice(11) : ref.slice(`refs/remotes/${rem}/`.length);
+        if (n && n !== 'HEAD') names.add(n);
+      }
+      for (const b of names) counts.set(b, (counts.get(b) || 0) + 1);
     });
-    return [...counts].filter(([b]) => !['main', 'master', 'develop', 'trunk'].includes(b)).sort((a, b) => b[1] - a[1]).slice(0, 100).map(([name, count]) => ({ name, count }));
+    const list = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return (p.all ? list : list.filter(([b]) => !['main', 'master', 'develop', 'trunk'].includes(b)).slice(0, 100)).map(([name, count]) => ({ name, count }));
   },
   'feature.createPrs': async (p) => {
     const results = [];

@@ -1,9 +1,10 @@
 // Per-repository GitHub Actions: runs, run detail with jobs/steps/logs, re-run, cancel, dispatch, deployments.
-import { h, mount, icon, btn, iconBtn, act, form, banner, ago, duration, statusBadge, runDot, confirmDanger, copyText, debounce, plural } from '../dom.js';
+import { h, mount, icon, btn, iconBtn, act, form, banner, ago, duration, statusBadge, runDot, confirmDanger, copyText, plural } from '../dom.js';
 import { rpc } from '../api.js';
 import { store, subscribe, boardFor } from '../store.js';
 import { navigate } from '../router.js';
 import { unavailable } from './prs.js';
+import { branchSelect, remoteBranchNames } from '../branchpick.js';
 
 export function render(view, r, sub) {
   if (!r.slug || !r.slug.github) return unavailable(view, r, 'GitHub Actions');
@@ -19,12 +20,11 @@ function runList(view, r) {
   const head = h('div');
   const body = h('div', { class: 'pane-scroll' });
   mount(view, h('div', { class: 'pane', style: { flex: 1 } }, bar, h('div', { class: 'pane-scroll' }, head, body)));
-  const branchIn = h('input', { type: 'search', placeholder: 'Branch', style: { width: '150px' } });
-  branchIn.addEventListener('input', debounce(() => { f.branch = branchIn.value.trim(); load(); }, 400));
+  let branches = []; // the branches on GitHub, for the filter: picked from a list, not typed
   function renderBar() {
     mount(bar,
       h('select', { onchange: (e) => { f.workflow = e.target.value; load(); } }, h('option', { value: '' }, 'All workflows'), workflows.map((w) => h('option', { value: String(w.id), selected: String(w.id) === f.workflow }, `${w.name}${w.state !== 'active' ? ` (${w.state})` : ''}`))),
-      branchIn,
+      branchSelect(branches, { value: f.branch, empty: 'All branches', title: 'Only runs on this branch', style: { maxWidth: '200px' }, onchange: (v) => { f.branch = v; load(); } }),
       h('select', { onchange: (e) => { f.status = e.target.value; load(); } }, [['', 'Any status'], ['failure', 'Failed'], ['in_progress', 'In progress'], ['queued', 'Queued'], ['success', 'Succeeded'], ['cancelled', 'Cancelled']].map(([v, l]) => h('option', { value: v, selected: f.status === v }, l))),
       h('span', { class: 'spacer' }),
       iconBtn('refresh', 'Refresh', () => { loadEnv(); return load(); }, 'small'),
@@ -70,6 +70,7 @@ function runList(view, r) {
     } catch (e) { mount(body, h('div', { class: 'errbox', style: { margin: '12px' } }, e.message)); }
   }
   rpc('workflow.list', { id: r.id }).then((w) => { workflows = w; renderBar(); }).catch(() => {});
+  rpc('repo.refs', { id: r.id }, { quiet: true }).then((refs) => { branches = remoteBranchNames(refs, r); renderBar(); }).catch(() => {});
   renderBar(); renderHead(); loadEnv(); load();
   // A run the app starts or follows (Run workflow, a push, a merge) shows up in the list at once, not at the next half minute.
   let followed = store.trackers.filter((t) => t.repoId === r.id).map((t) => `${t.id}:${t.state}`).join();
@@ -88,9 +89,15 @@ async function dispatchDialog(r, workflows) {
   const active = all.filter((w) => w.state === 'active');
   if (!active.length) { banner({ level: 'info', title: 'No active workflows', timeout: 3000 }); return; }
   const s = r.summary || {};
+  // Only what GitHub has can be run: the branches on the remote, then the tags.
+  const refs = await rpc('repo.refs', { id: r.id }).catch(() => null);
+  const branches = refs ? remoteBranchNames(refs, r) : [];
+  const tags = refs ? (refs.tags || []).map((t) => t.name).sort((a, b) => b.localeCompare(a, undefined, { numeric: true })) : [];
+  const preferred = [s.defaultBranch, s.branch].find((b) => b && branches.includes(b)) || branches[0] || s.defaultBranch || 'main';
   const pick = await form({ title: 'Run workflow', fields: [
     { name: 'wf', label: 'Workflow', type: 'select', options: active.map((w) => ({ value: String(w.id), label: `${w.name} (${w.path.split('/').pop()})` })) },
-    { name: 'ref', label: 'Branch or tag', value: s.defaultBranch || s.branch || 'main', required: true },
+    { name: 'ref', label: 'Branch or tag', type: 'select', value: preferred, required: true,
+      options: [...(branches.includes(preferred) ? [] : [preferred]), ...branches, ...tags.map((t) => ({ value: t, label: `${t} (tag)` }))] },
   ], submit: 'Next' });
   if (!pick) return;
   let info;
